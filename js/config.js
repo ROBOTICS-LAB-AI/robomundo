@@ -18,4 +18,12 @@ const CONFIG = {
   sonido: true,
   // Estilo del laboratorio 3D: 'cubos' (vóxeles) o 'real'.
   estiloLab: 'real',
+  // Tiempo mínimo de lectura, en segundos (según lo largo del texto): el botón para seguir se activa después.
+  // Se usa en la misión, las pistas, las fichas, las explicaciones y el "¿Por qué pasó?".
+  lecturaMin: 3,
+  lecturaMax: 6,
+  // Mostrar la misión en una ventana al empezar cada nivel que todavía no se ha completado.
+  misionAlInicio: true,
+  // Segundos antes de pasar solo al siguiente nivel al completar uno (0 = no pasar solo).
+  avanceAutomatico: 6,
 };

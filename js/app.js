@@ -61,14 +61,46 @@ const App = (() => {
     clearTimeout(tToast);
     tToast = setTimeout(() => { t.hidden = true; }, 3000);
   }
-  let alCerrarModal = null;
-  function abrirModal(html, alCerrar) {
+  // fija: no se cierra al hacer clic afuera (solo con sus botones).
+  let alCerrarModal = null, modalFijo = false, modalBloqueado = false, lecturaId = 0;
+  function abrirModal(html, alCerrar, {fija = false} = {}) {
     $('#modal-caja').innerHTML = html;
     $('#modal').hidden = false;
     alCerrarModal = alCerrar || null;
+    modalFijo = fija;
+    modalBloqueado = false;
+    lecturaId++;
     return $('#modal-caja');
   }
+
+  // Tiempo mínimo de lectura: el botón se activa después de unos segundos (más si el texto es largo),
+  // para que no se salten las instrucciones con un clic. Mientras tanto la ventana no se cierra.
+  function esperarLectura(boton, texto, alTerminar) {
+    if (!boton) return;
+    const palabras = String(texto || '').split(/\s+/).filter(Boolean).length;
+    let s = Math.max(CONFIG.lecturaMin || 0, Math.min(CONFIG.lecturaMax || 0, Math.round(palabras / 8)));
+    if (s <= 0) { if (alTerminar) alTerminar(); return; }
+    const original = boton.innerHTML, id = lecturaId;
+    boton.disabled = true;
+    boton.classList.add('leyendo');
+    modalBloqueado = true;
+    const pintar = () => { boton.innerHTML = `${original} <span class="cuenta">${s}</span>`; };
+    pintar();
+    const reloj = setInterval(() => {
+      if (id !== lecturaId || !boton.isConnected) { clearInterval(reloj); return; }
+      if (--s > 0) { pintar(); return; }
+      clearInterval(reloj);
+      boton.disabled = false;
+      boton.classList.remove('leyendo');
+      boton.innerHTML = original;
+      modalBloqueado = false;
+      if (alTerminar) alTerminar();
+    }, 1000);
+  }
   function cerrarModal() {
+    cancelarAvance();
+    lecturaId++;
+    modalBloqueado = false;
     $('#modal').hidden = true;
     if (window.speechSynthesis) speechSynthesis.cancel();
     const f = alCerrarModal;
@@ -150,7 +182,7 @@ const App = (() => {
       div.style.setProperty('--c', m.color);
       if (l.extra) div.title = 'Nivel extra (opcional y más desafiante)';
       div.innerHTML = `<button ${abierto ? '' : 'disabled'}>${abierto ? i + 1 : '🔒'}</button>
-        <span class="estrellas">${d.completado ? estrellas(d.estrellas) : ''}</span><span class="s-nombre">${l.titulo}</span>`;
+        <span class="estrellas">${d.completado ? estrellas(d.estrellas) : ''}${d.completado && d.estrellas < 3 ? '<i class="repetible" title="Repítelo para ganar las 3 estrellas">↻</i>' : ''}</span><span class="s-nombre">${l.titulo}</span>`;
       div.querySelector('button').onclick = () => abrirNivel(l);
       cont.appendChild(div);
     });
@@ -176,9 +208,20 @@ const App = (() => {
   }
 
   // ---------- nivel ----------
+  // Cada vez que se abre (o se repite) un nivel empieza un intento nuevo: las estrellas se calculan con
+  // los errores y las pistas de este intento, y se guarda la mejor marca.
+  let intento = {fallos: 0, pistas: false};
+  const chipDe = l => (l.mundo === RUTA.n ? `Ruta guiada · Actividad ${numero(l)}` : esReto(l) ? (l.libre ? 'Taller libre' : `Reto ${numero(l)}`)
+    : `Mundo ${l.mundo} · Nivel ${numero(l)}${l.extra ? ' · extra' : ''}`);
+
   function abrirNivel(l) {
     detenerPrograma();
+    cancelarAvance();
     nivel = l;
+    intento = {fallos: 0, pistas: false};
+    rachaMal = 0;
+    pausaHasta = 0;
+    $('#nivel-paso').classList.remove('en-pausa');
     const pasos = l.tipo === 'pasos', guiado = !!l.guia;
     mostrar('nivel');
     const p = $('#p-nivel');
@@ -187,9 +230,7 @@ const App = (() => {
     p.classList.toggle('modo-ruta', enRuta());
     p.classList.toggle('con-paleta', !!l.programa && !!(l.paleta || []).length);
     const m = mundoDe(l);
-    const chip = enRuta() ? `Ruta guiada · Actividad ${numero(l)}` : esReto(l) ? (l.libre ? 'Taller libre' : `Reto ${numero(l)}`)
-      : `Mundo ${l.mundo} · Nivel ${numero(l)}${l.extra ? ' · extra' : ''}`;
-    $('#nivel-titulo').innerHTML = `<span class="chip" style="background:${m.color}">${chip}</span>${l.titulo}`;
+    $('#nivel-titulo').innerHTML = `<span class="chip" style="background:${m.color}">${chipDe(l)}</span>${l.titulo}`;
     $('#nivel-mision').innerHTML = l.mision;
     const manual = !!(l.meta && l.meta.manual);
     $('#tarjeta-obj').hidden = pasos || guiado || manual || !(l.objetivos || []).length;
@@ -215,15 +256,28 @@ const App = (() => {
     const fichas = l.ficha || [];
     $('#btn-ficha').hidden = !fichas.length && !l.explicacion;
     $('#btn-ficha').textContent = l.explicacion ? '📖 Explicación' : '📘 Ficha';
+    // Primero las fichas o explicaciones nuevas y después la misión (en los niveles que aún no se completan).
     const vistas = ses().datos.fichas;
+    const alFinal = () => { if (nivel === l && CONFIG.misionAlInicio && !enRuta() && !l.libre && !completo(l)) mostrarMision(); };
     if (l.explicacion && !vistas.includes('exp:' + l.id)) {
       vistas.push('exp:' + l.id);
       sinGuardar = true;
-      mostrarExplicacion(l.explicacion);
+      mostrarExplicacion(l.explicacion, 0, alFinal);
     } else {
       const nuevas = fichas.filter(f => !vistas.includes(f));
-      if (nuevas.length) { vistas.push(...nuevas); sinGuardar = true; mostrarFichas(nuevas); }
+      if (nuevas.length) { vistas.push(...nuevas); sinGuardar = true; mostrarFichas(nuevas, alFinal); } else alFinal();
     }
+  }
+
+  // La misión en grande al empezar: hay que leerla (unos segundos) antes de poder jugar.
+  function mostrarMision() {
+    const l = nivel, objetivos = (l.objetivos || []).length ? `<ul class="mision-obj">${l.objetivos.map(o => `<li>✅ ${o}</li>`).join('')}</ul>` : '';
+    const caja = abrirModal(`<div class="mision-caja">
+      <span class="chip" style="background:${mundoDe(l).color}">${chipDe(l)}</span>
+      <h2>🎯 ${l.titulo}</h2>
+      <p class="mision-texto">${l.mision} ${botonHablar('.mision-texto, .mision-obj')}</p>${objetivos}
+      <div class="modal-botones centro"><button class="btn btn-grande-modal" data-cerrar data-primario>¡Entendido, a jugar!</button></div></div>`, null, {fija: true});
+    esperarLectura(caja.querySelector('[data-primario]'), caja.querySelector('.mision-texto').textContent + ' ' + (l.objetivos || []).join(' '));
   }
 
   // Los mensajes guía solo aparecen en los niveles tutoriales.
@@ -239,6 +293,7 @@ const App = (() => {
 
   function salirNivel() {
     detenerPrograma();
+    cancelarAvance();
     if (sinGuardar) guardar();
     const l = nivel;
     nivel = null;
@@ -318,6 +373,7 @@ const App = (() => {
 
   function fallo(html) {
     if (nivel.libre) { mensaje(html, 'error'); return; }
+    intento.fallos++;
     const d = escribir(nivel.id);
     if (!d.completado) { d.fallos = (d.fallos || 0) + 1; sinGuardar = true; }
     mensaje(html, 'error');
@@ -653,7 +709,7 @@ const App = (() => {
   const ENTRADAS = ['pulsador', 'potenciometro', 'ldr', 'ultrasonico'], SALIDAS = ['led', 'led_amarillo', 'led_verde', 'led_rgb', 'buzzer', 'servo', 'motor'];
 
   function pintarEntrega() {
-    if (!nivel || !nivel.meta.manual) return;
+    if (!nivel || !(nivel.meta && nivel.meta.manual)) return;
     const tipos = new Set(Editor.analizar().piezas.map(p => p.tipo)), d = leer(nivel.id);
     const items = [
       ['Usa al menos una entrada: pulsador, perilla, luz o distancia', ENTRADAS.some(x => tipos.has(x))],
@@ -983,34 +1039,96 @@ const App = (() => {
   }
 
   // ---------- fin del nivel ----------
+  // A dónde lleva "Siguiente": el próximo nivel del camino principal. Al terminar los niveles normales de
+  // un mundo, el primer nivel del mundo siguiente (los ⭐ extra quedan como opción aparte).
+  function siguienteDe(l) {
+    const lista = nivelesDe(l.mundo).filter(x => !x.libre), resto = lista.slice(lista.indexOf(l) + 1);
+    if (!deAventura(l)) return resto[0] ? {nivel: resto[0]} : null;
+    const mismo = l.extra ? resto[0] : resto.find(x => !x.extra);
+    if (mismo) return {nivel: mismo};
+    const otro = MUNDOS.find(m => m.n === l.mundo + 1), primero = otro && nivelesDe(otro.n)[0];
+    if (primero && mundoAbierto(otro.n)) return {nivel: primero, mundo: otro, extras: !l.extra && resto.length ? resto[0] : null};
+    return resto[0] ? {nivel: resto[0]} : null;
+  }
+
+  // Paso automático al siguiente nivel (se cancela con cualquier botón o al salir).
+  let avance = null;
+  function cancelarAvance() { if (avance) { clearInterval(avance); avance = null; } const a = $('#m-auto'); if (a) a.remove(); }
+
   function completarNivel() {
-    const d = escribir(nivel.id);
-    if (!d.completado) {
-      d.completado = true;
-      d.estrellas = !d.fallos ? 3 : !d.pistas ? 2 : 1;
-      d.fecha = new Date().toISOString();
-      guardar();
-    }
-    const lista = nivelesDe(nivel.mundo).filter(l => !l.libre), sig = lista[lista.indexOf(nivel) + 1];
-    const frases = {3: '¡Perfecto! Lo lograste al primer intento.', 2: '¡Muy bien! Lo lograste sin usar pistas.', 1: 'Lo lograste con ayuda de las pistas. ¡Sigue practicando!'};
-    const porque = nivel.porque ? `<div class="porque"><h4>🤔 ¿Por qué pasó? ${botonHablar('.porque p')}</h4><p>${nivel.porque}</p></div>` : '';
-    const reto = esReto(nivel), manual = !!nivel.meta.manual;
+    const l = nivel, d = escribir(l.id), manual = !!(l.meta && l.meta.manual), primeraVez = !d.completado;
+    const antes = primeraVez ? 0 : d.estrellas || 0;
+    const ahora = manual ? 3 : !intento.fallos ? 3 : !intento.pistas ? 2 : 1;
+    if (primeraVez) { d.completado = true; d.fecha = new Date().toISOString(); }
+    if (ahora > antes) d.estrellas = ahora;
+    if (primeraVez || ahora > antes) guardar();
+    const sig = siguienteDe(l), reto = esReto(l);
+    const frases = {3: '¡Perfecto! Lo lograste sin errores.', 2: '¡Muy bien! Lo lograste sin usar pistas.', 1: 'Lo lograste con ayuda de las pistas. ¡Repítelo para ganar más estrellas!'};
+    const record = primeraVez || manual ? '' : ahora > antes ? `<p class="record">🎉 ¡Mejoraste! Antes tenías ${estrellas(antes)}</p>`
+      : `<p class="record">Tu mejor marca en este nivel: ${estrellas(d.estrellas)}</p>`;
+    const porque = l.porque ? `<div class="porque"><h4>🤔 ¿Por qué pasó? ${botonHablar('.porque p')}</h4><p>${l.porque}</p></div>` : '';
     const titulo = manual ? '¡Proyecto entregado!' : reto ? '¡Reto superado!' : enRuta() ? '¡Actividad completada!' : '¡Nivel completado!';
-    const final = reto ? (lista.every(completo) ? '<p><b>🏁 ¡Superaste todos los retos!</b></p>' : '')
+    const final = reto ? (nivelesDe(RETOS.n).filter(x => !x.libre).every(completo) ? '<p><b>🏁 ¡Superaste todos los retos!</b></p>' : '')
       : !sig ? `<p><b>🏁 ¡Terminaste ${enRuta() ? 'todas las actividades de tu ruta' : 'todos los niveles de este mundo'}!</b></p>`
-      : !nivel.extra && sig.extra ? '<p><b>🏁 ¡Terminaste este mundo!</b> Ya puedes pasar al siguiente. Si quieres más desafío, sigue con los niveles ⭐ extra.</p>' : '';
-    abrirModal(`<div class="resultado"><div class="grandes">${manual ? '📤' : estrellas(d.estrellas)}</div>
-      <h2>${titulo}</h2><p>${manual ? 'Muéstrale tu proyecto funcionando a tu profesor y explícale cómo lo hiciste.' : frases[d.estrellas]}</p>${porque}
+      : sig.mundo ? `<p><b>🏁 ¡Terminaste el Mundo ${l.mundo}!</b>${sig.extras ? ' Si quieres más desafío, también tienes los niveles ⭐ extra de este mundo.' : ''}</p>` : '';
+    const textoSig = !sig ? '' : sig.mundo ? `Empezar el Mundo ${sig.mundo.n} →` : reto ? 'Siguiente reto →' : enRuta() ? 'Siguiente actividad →' : 'Siguiente nivel →';
+    abrirModal(`<div class="resultado"><div class="grandes">${manual ? '📤' : estrellas(ahora)}</div>
+      <h2>${titulo}</h2><p>${manual ? 'Muéstrale tu proyecto funcionando a tu profesor y explícale cómo lo hiciste.' : frases[ahora]}</p>${record}${porque}
       ${final}
-      <div class="modal-botones centro"><button class="btn btn-sec" id="m-volver">Volver</button>
-      ${sig ? '<button class="btn" id="m-sig">Siguiente →</button>' : ''}</div></div>`);
-    $('#m-volver').onclick = () => { cerrarModal(); salirNivel(); };
-    if (sig) $('#m-sig').onclick = () => { cerrarModal(); abrirNivel(sig); };
+      <div class="modal-botones centro">
+        <button class="btn btn-sec" id="m-volver">🗺️ ${reto ? 'Retos' : 'Mapa'}</button>
+        ${!manual && d.estrellas < 3 ? '<button class="btn btn-sec" id="m-repetir">↻ Repetir para ganar 3 ⭐</button>' : ''}
+        ${sig && sig.extras ? '<button class="btn btn-sec" id="m-extra">⭐ Niveles extra</button>' : ''}
+        ${sig ? `<button class="btn" id="m-sig" data-primario>${textoSig}</button>` : ''}
+      </div>${sig ? '<p class="auto-sig" id="m-auto"></p>' : ''}</div>`, null, {fija: true});
+    const ir = destino => { cancelarAvance(); cerrarModal(); abrirNivel(destino); };
+    $('#m-volver').onclick = () => { cancelarAvance(); cerrarModal(); salirNivel(); };
+    if ($('#m-repetir')) $('#m-repetir').onclick = () => ir(l);
+    if ($('#m-extra')) $('#m-extra').onclick = () => ir(sig.extras);
+    if (!sig) return;
+    $('#m-sig').onclick = () => ir(sig.nivel);
+    // Si hay un "¿Por qué pasó?", primero hay que leerlo; si no, el siguiente nivel empieza solo en unos segundos.
+    const empezarCuenta = () => {
+      let s = CONFIG.avanceAutomatico || 0;
+      const aviso = $('#m-auto');
+      if (!s || !aviso || l.porque) { if (aviso) aviso.remove(); return; }
+      const pintar = () => { aviso.innerHTML = `Pasando solo al siguiente en ${s} s… <button class="btn-texto" id="m-quedarme">Quedarme aquí</button>`; $('#m-quedarme').onclick = cancelarAvance; };
+      pintar();
+      avance = setInterval(() => {
+        if (nivel !== l || $('#modal').hidden) { cancelarAvance(); return; }
+        if (--s > 0) { pintar(); return; }
+        ir(sig.nivel);
+      }, 1000);
+    };
+    if (l.porque) esperarLectura($('#m-sig'), l.porque, empezarCuenta); else empezarCuenta();
   }
 
   // ---------- niveles de pasos (hacer clic en partes y responder preguntas) ----------
   let paso = 0, encontrados = new Set(), bloqueoPaso = false;
   const cantidadDe = p => (p.objetivo && p.objetivo.cantidad) || 1;
+
+  // Contra los clics al azar: después de cada error hay una pausa corta (más larga si los errores son seguidos)
+  // en la que no se puede responder, para que vuelvan a leer el paso.
+  let rachaMal = 0, pausaHasta = 0;
+  const segundosPausa = () => (rachaMal >= 3 ? 4 : rachaMal === 2 ? 2 : 1);
+  function enPausa() {
+    const falta = pausaHasta - Date.now();
+    if (falta <= 0) return false;
+    mensaje(`⏳ Espera ${Math.ceil(falta / 1000)} s: vuelve a leer el paso con calma antes de responder.`, 'info');
+    return true;
+  }
+  function pausar() {
+    const ms = segundosPausa() * 1000, caja = $('#nivel-paso'), l = nivel, p = paso;
+    pausaHasta = Date.now() + ms;
+    caja.classList.add('en-pausa');
+    caja.querySelectorAll('.opcion:not(.mal)').forEach(b => { b.disabled = true; });
+    setTimeout(() => {
+      if (nivel !== l || paso !== p || Date.now() < pausaHasta) return;
+      caja.classList.remove('en-pausa');
+      caja.querySelectorAll('.opcion:not(.mal):not(.bien)').forEach(b => { b.disabled = false; });
+    }, ms);
+  }
+  const avisoRacha = () => (rachaMal >= 3 ? '<br>🛑 Muchos intentos seguidos: lee el paso otra vez antes de responder.' : '');
 
   function pintarPaso() {
     const lista = nivel.pasos, p = lista[paso];
@@ -1026,9 +1144,15 @@ const App = (() => {
 
   function alClic({terminal, parte, nombre}) {
     const p = nivel && nivel.pasos && nivel.pasos[paso];
-    if (!p || p.pregunta || bloqueoPaso) return;
+    if (!p || p.pregunta || bloqueoPaso || enPausa()) return;
     const valido = (p.objetivo.terminales || []).includes(terminal) || (p.objetivo.partes || []).includes(parte);
-    if (!valido) { fallo(`Eso es: <b>${nombre}</b>. Intenta de nuevo.`); return; }
+    if (!valido) {
+      rachaMal++;
+      fallo(`Eso es: <b>${nombre}</b>. Intenta de nuevo.${avisoRacha()}`);
+      pausar();
+      return;
+    }
+    rachaMal = 0;
     const clave = terminal || parte;
     if (encontrados.has(clave)) { mensaje('Ese ya lo encontraste. Busca otro.', 'info'); return; }
     encontrados.add(clave);
@@ -1042,13 +1166,16 @@ const App = (() => {
   }
 
   function responder(i, boton) {
-    if (bloqueoPaso) return;
+    if (bloqueoPaso || enPausa()) return;
     if (i !== nivel.pasos[paso].correcta) {
+      rachaMal++;
       boton.classList.add('mal');
       boton.disabled = true;
-      fallo('Esa no es. Piénsalo otra vez.');
+      fallo(`Esa no es. Lee otra vez la pregunta y piénsalo.${avisoRacha()}`);
+      pausar();
       return;
     }
+    rachaMal = 0;
     boton.classList.add('bien');
     acierto('¡Correcto!');
   }
@@ -1062,6 +1189,9 @@ const App = (() => {
       bloqueoPaso = false;
       paso++;
       encontrados = new Set();
+      rachaMal = 0;
+      pausaHasta = 0;
+      $('#nivel-paso').classList.remove('en-pausa');
       if (paso >= l.pasos.length) { completarNivel(); return; }
       mensaje('');
       pintarPaso();
@@ -1116,35 +1246,42 @@ const App = (() => {
       d.pistas = n;
       sinGuardar = true;
       const l = nivel;
-      setTimeout(() => { if (nivel === l) mostrarPistas(); }, 1300);
+      setTimeout(() => { if (nivel === l) mostrarPistas(true); }, 1300);
     }
   }
 
-  function mostrarPistas() {
+  // nueva: la pista acaba de desbloquearse → hay que leerla unos segundos antes de cerrarla.
+  function mostrarPistas(nueva = false) {
     const n = disponibles(), lista = pistasDe(nivel).slice(0, n);
-    abrirModal(`<div class="pista-caja"><h2>💡 Pistas</h2>
+    if (!n) return;
+    intento.pistas = true;
+    const caja = abrirModal(`<div class="pista-caja"><h2>💡 Pistas</h2>
       ${lista.map((p, i) => `<div class="ficha-sec${i === n - 1 ? ' nueva' : ''}"><div class="ic">${i + 1}</div><p>${p.texto}</p>${botonHablar(`.pista-caja .ficha-sec:nth-of-type(${i + 1}) p`)}</div>`).join('')}
-      <div class="modal-botones"><button class="btn" data-cerrar>Entendido</button></div></div>`);
+      <div class="modal-botones"><button class="btn" data-cerrar data-primario>Entendido</button></div></div>`);
     const ultima = lista[n - 1];
     if (ultima && ultima.resaltar) Editor.resaltar(ultima.resaltar);
+    if (nueva) esperarLectura(caja.querySelector('[data-primario]'), ultima.texto);
   }
 
   // ---------- fichas y explicaciones ----------
-  function mostrarFichas(lista) {
-    if (lista.length) mostrarFicha(lista[0], lista.length > 1, () => mostrarFichas(lista.slice(1)));
+  // alFinal: lo que viene después de la última ficha (la misión). repaso: abierta con el botón 📘 (sin espera).
+  function mostrarFichas(lista, alFinal, repaso = false) {
+    if (lista.length) mostrarFicha(lista[0], lista.length > 1, () => mostrarFichas(lista.slice(1), alFinal, repaso), repaso);
+    else if (alFinal) alFinal();
   }
 
-  function mostrarFicha(id, hayMas, alCerrar) {
+  function mostrarFicha(id, hayMas, alCerrar, repaso = false) {
     const f = FICHAS[id];
-    const boton = hayMas ? 'Siguiente ficha →' : '¡Entendido, a jugar!';
+    const boton = hayMas ? 'Siguiente ficha →' : '¡Entendido!';
     const caja = abrirModal(`<div class="ficha">
       <div class="ficha-cab"><span class="etq">${f.etiqueta}</span><div><h2>${f.titulo}</h2><div class="subt">${f.subtitulo}</div></div></div>
       <div class="ficha-dibujo">${f.codigo ? `<pre class="ficha-codigo">${f.codigo}</pre>` : ''}</div>
       <div>${f.secciones.map(s => `<div class="ficha-sec${s.cuidado ? ' cuidado' : ''}"><div class="ic">${s.icono}</div>
         <div><h4>${s.titulo}</h4><p>${s.texto}</p></div>${s.mini ? `<svg class="mini-quemado" data-mini="${s.mini}" viewBox="-14 -46 40 50"></svg>` : ''}</div>`).join('')}</div>
-      <div class="modal-botones"><button class="btn" data-cerrar>${boton}</button></div></div>`, alCerrar);
+      <div class="modal-botones"><button class="btn" data-cerrar data-primario>${boton}</button></div></div>`, alCerrar);
     if (f.dibujo) dibujoFicha(id, caja.querySelector('.ficha-dibujo'));
     caja.querySelectorAll('[data-mini]').forEach(m => COMPONENTES[m.dataset.mini].dibujar(el('g', {}, m), 'quemado'));
+    if (!repaso) esperarLectura(caja.querySelector('[data-primario]'), f.secciones.map(s => s.titulo + ' ' + s.texto).join(' '));
   }
 
   // Dibujo grande del componente con sus partes señaladas (el Laboratorio 3D vendrá después).
@@ -1168,7 +1305,8 @@ const App = (() => {
   }
 
   // Diapositivas sencillas antes de una actividad de la ruta guiada.
-  function mostrarExplicacion(lista, i = 0) {
+  // alFinal: lo que viene después de la última diapositiva. repaso: abiertas con el botón 📖 (sin espera).
+  function mostrarExplicacion(lista, i = 0, alFinal = null, repaso = false) {
     const s = lista[i], ultima = i === lista.length - 1;
     const caja = abrirModal(`<div class="explicacion">
       <div class="exp-puntos">${lista.map((_, k) => `<i class="${k === i ? 'actual' : ''}"></i>`).join('')}</div>
@@ -1177,11 +1315,12 @@ const App = (() => {
       <p class="exp-texto">${s.texto} ${botonHablar('.exp-texto')}</p>
       <div class="modal-botones centro">
         ${i > 0 ? '<button class="btn btn-sec" id="exp-atras">← Anterior</button>' : ''}
-        <button class="btn" id="exp-sig">${ultima ? '¡Empezar! 🚀' : 'Siguiente →'}</button>
-      </div></div>`);
+        <button class="btn" id="exp-sig" data-primario>${ultima ? '¡Empezar! 🚀' : 'Siguiente →'}</button>
+      </div></div>`, ultima ? alFinal : null, {fija: !repaso});
     if (s.dibujo) dibujoFicha(s.dibujo, caja.querySelector('.exp-visual'));
-    $('#exp-sig').onclick = () => (ultima ? cerrarModal() : mostrarExplicacion(lista, i + 1));
-    if (i > 0) $('#exp-atras').onclick = () => mostrarExplicacion(lista, i - 1);
+    $('#exp-sig').onclick = () => (ultima ? cerrarModal() : mostrarExplicacion(lista, i + 1, alFinal, repaso));
+    if (i > 0) $('#exp-atras').onclick = () => mostrarExplicacion(lista, i - 1, alFinal, true);
+    if (!repaso) esperarLectura($('#exp-sig'), s.titulo + ' ' + s.texto);
   }
 
   // Ventana temporal para comparar los estilos de dibujo.
@@ -1240,7 +1379,8 @@ const App = (() => {
       }
       const voz = e.target.closest('[data-hablar]');
       if (voz) hablar([...document.querySelectorAll(voz.dataset.hablar)].map(n => n.innerHTML).join('. '));
-      if (e.target.closest('[data-cerrar]') || e.target.id === 'modal') cerrarModal();
+      const cerrar = e.target.closest('[data-cerrar]');
+      if ((cerrar && !cerrar.disabled) || (e.target.id === 'modal' && !modalFijo && !modalBloqueado)) cerrarModal();
     });
 
     $('#btn-salir').onclick = async () => {
@@ -1258,8 +1398,14 @@ const App = (() => {
 
     $('#btn-salir-nivel').onclick = salirNivel;
     $('#btn-sim').onclick = alternarSim;
-    $('#btn-pista').onclick = mostrarPistas;
-    $('#btn-ficha').onclick = () => (nivel.explicacion ? mostrarExplicacion(nivel.explicacion) : mostrarFichas(nivel.ficha));
+    $('#btn-pista').onclick = () => mostrarPistas(false);
+    $('#btn-ficha').onclick = () => (nivel.explicacion ? mostrarExplicacion(nivel.explicacion, 0, null, true) : mostrarFichas(nivel.ficha, null, true));
+    // Enter = el botón principal de la ventana abierta (cuando ya está activo)
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || $('#modal').hidden || e.target.matches('input, textarea, button, select')) return;
+      const b = $('#modal-caja [data-primario]');
+      if (b && !b.disabled) { e.preventDefault(); b.click(); }
+    });
     $('#btn-codigo').onclick = () => {
       Codigo.mostrar($('#panel-codigo').hidden);
       Editor.margen(Codigo.ancho());

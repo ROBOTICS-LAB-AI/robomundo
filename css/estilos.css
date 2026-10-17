@@ -339,3 +339,25 @@ button { font: inherit; cursor: pointer; }
 .ent-check { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; font-weight: 700; margin: 10px 0; line-height: 1.35; cursor: pointer; }
 .ent-check input { margin-top: 3px; width: 16px; height: 16px; }
 #ent-btn { width: 100%; }
+
+/* ---------- lectura con calma ---------- */
+/* botón en espera: se activa después de unos segundos de lectura */
+.btn.leyendo { opacity: .7; cursor: wait; }
+.btn .cuenta { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; margin-left: 6px; border-radius: 50%; background: rgba(255, 255, 255, .3); font-size: 13px; }
+.btn-sec .cuenta { background: var(--borde); }
+/* misión al empezar cada nivel */
+.mision-caja { text-align: center; }
+.mision-caja .chip { display: inline-block; margin-bottom: 8px; }
+.mision-caja h2 { font-size: 30px; color: var(--primario); margin-bottom: 6px; }
+.mision-texto { font-size: 19px; line-height: 1.55; max-width: 620px; margin: 8px auto 0; }
+.mision-obj { list-style: none; padding: 0; margin: 14px auto 0; max-width: 520px; text-align: left; display: flex; flex-direction: column; gap: 6px; }
+.mision-obj li { background: var(--fondo); border-radius: 10px; padding: 8px 12px; font-weight: 700; }
+.btn-grande-modal { font-size: 18px; padding: 12px 22px; }
+/* fin del nivel */
+.record { font-weight: 800; color: #92400E; margin: 4px 0; }
+.auto-sig { margin: 12px 0 0; color: var(--suave); font-size: 14px; }
+.auto-sig .btn-texto { font-size: 14px; text-decoration: underline; }
+.estrellas .repetible { font-style: normal; font-size: 14px; color: #B45309; margin-left: 4px; letter-spacing: 0; }
+/* pausa después de un error en los niveles de pasos */
+.tarjeta-instr.paso.en-pausa { opacity: .6; }
+.tarjeta-instr.paso.en-pausa .opcion:not(.mal):not(.bien) { cursor: wait; }
