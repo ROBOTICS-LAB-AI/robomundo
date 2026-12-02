@@ -1310,26 +1310,40 @@ const Laboratorio = (() => {
   }
 
   // ---------- panel ----------
+  // La lista va agrupada por lo que hace cada componente (lo que no esté en un grupo queda al final).
+  const GRUPOS = [['Básicos', ['led', 'resistencia', 'arduino', 'protoboard']], ['Entradas', ['pulsador', 'potenciometro', 'ldr', 'ultrasonico']],
+    ['Salidas', ['buzzer', 'rgb', 'servo', 'motor']]];
   function pintarLista() {
-    $('#lab-lista').innerHTML = CATALOGO.map(d => `<button class="lab-item${def && d.id === def.id ? ' activo' : ''}" data-lab="${d.id}" ${d.pronto ? 'disabled' : ''}>
-      <span class="lab-ic">${d.icono}</span><span>${d.nombre}</span>${d.pronto ? '<small>Próximamente</small>' : ''}</button>`).join('');
+    const item = d => `<button class="lab-item${def && d.id === def.id ? ' activo' : ''}" data-lab="${d.id}" title="${d.nombre}" ${d.pronto ? 'disabled' : ''}>
+      <span class="lab-ic">${d.icono}</span><span class="lab-nombre">${d.nombre}</span>${d.pronto ? '<small>Próximamente</small>' : ''}</button>`;
+    const agrupados = GRUPOS.flatMap(([, ids]) => ids), resto = CATALOGO.filter(d => !agrupados.includes(d.id));
+    $('#lab-lista').innerHTML = GRUPOS.map(([titulo, ids]) => `<div class="lab-grupo">${titulo}</div>`
+      + ids.map(id => CATALOGO.find(d => d.id === id)).filter(Boolean).map(item).join('')).join('')
+      + (resto.length ? `<div class="lab-grupo">Otros</div>${resto.map(item).join('')}` : '');
     document.querySelectorAll('[data-lab]').forEach(b => { b.onclick = () => mostrarComponente(b.dataset.lab); });
   }
 
+  // Panel: primero los experimentos (lo principal) y su resultado; las partes van en una sección
+  // plegable que se abre sola al hacer clic en una parte del modelo.
+  let partesAbiertas = false;
   function pintarPanel() {
     const partes = Object.entries(comp.partes);
     const parte = seleccion && comp.partes[seleccion];
     $('#lab-info').innerHTML = `
       <h2>${def.icono} ${def.nombre}</h2>
       <p class="lab-desc">${def.desc}</p>
-      <h3>🔎 Sus partes</h3>
-      <div class="lab-partes">${partes.map(([id, p]) => `<button class="lab-chip${id === seleccion ? ' activo' : ''}" data-parte-lab="${id}">${p.nombre}</button>`).join('')}</div>
-      <div class="lab-parte">${parte ? `<h4>📍 ${parte.nombre} ${'<button class="btn-hablar" data-hablar=".lab-parte p" title="Escuchar">🔊</button>'}</h4><p>${parte.texto}</p>` : '<p class="lab-vacio">Pasa el mouse por el componente y haz clic en una parte para ver qué es.</p>'}</div>
       <h3>🧪 Experimentos</h3>
       <div class="lab-exps">${comp.experimentos.map(x => `<button class="lab-exp${x.id === expActual ? ' activo' : ''}" data-exp="${x.id}">${x.icono} ${x.nombre}</button>`).join('')}
         <button class="lab-exp" data-exp="nuevo">↺ Volver a como nuevo</button></div>
       ${expActual ? `<div class="porque lab-res"><h4>🤔 ¿Qué pasó? <button class="btn-hablar" data-hablar=".lab-res p" title="Escuchar">🔊</button></h4><p>${comp.experimentos.find(x => x.id === expActual).texto}</p></div>` : ''}
+      <details class="lab-partes-caja" ${parte || partesAbiertas ? 'open' : ''}>
+        <summary>🔎 Sus partes <small>(${partes.length})</small></summary>
+        <div class="lab-partes">${partes.map(([id, p]) => `<button class="lab-chip${id === seleccion ? ' activo' : ''}" data-parte-lab="${id}">${p.nombre}</button>`).join('')}</div>
+        ${parte ? `<div class="lab-parte"><h4>📍 ${parte.nombre} <button class="btn-hablar" data-hablar=".lab-parte p" title="Escuchar">🔊</button></h4><p>${parte.texto}</p></div>` : ''}
+      </details>
       ${FICHAS[def.id] ? '<button class="btn btn-sec lab-ficha" id="lab-ficha">📘 Ver su ficha</button>' : ''}`;
+    const caja = $('#lab-info .lab-partes-caja');
+    caja.addEventListener('toggle', () => { partesAbiertas = caja.open; });
     document.querySelectorAll('[data-parte-lab]').forEach(b => { b.onclick = () => seleccionar(b.dataset.parteLab === seleccion ? null : b.dataset.parteLab); });
     document.querySelectorAll('[data-exp]').forEach(b => { b.onclick = () => experimento(b.dataset.exp); });
     const f = $('#lab-ficha');

@@ -237,6 +237,7 @@ const App = (() => {
     $('#nivel-paso').hidden = !pasos && !guiado && !manual;
     if (!pasos) $('#nivel-obj').innerHTML = (l.objetivos || []).map(o => `<li>${o}</li>`).join('');
     $('#nivel-ayuda').hidden = !(l.tutorial || guiado || esReto(l)) || pasos;
+    $('#nivel-ayuda').open = !!l.tutorial && !completo(l);
     mensajeInicial();
     pintarPaleta(l.paleta || [], l.notaPaleta);
 
@@ -258,7 +259,12 @@ const App = (() => {
     $('#btn-ficha').textContent = l.explicacion ? '📖 Explicación' : '📘 Ficha';
     // Primero las fichas o explicaciones nuevas y después la misión (en los niveles que aún no se completan).
     const vistas = ses().datos.fichas;
-    const alFinal = () => { if (nivel === l && CONFIG.misionAlInicio && !enRuta() && !l.libre && !completo(l)) mostrarMision(); };
+    const alFinal = () => {
+      if (nivel !== l || !CONFIG.misionAlInicio || enRuta() || l.libre || completo(l) || vistas.includes('mis:' + l.id)) return;
+      vistas.push('mis:' + l.id);
+      sinGuardar = true;
+      mostrarMision();
+    };
     if (l.explicacion && !vistas.includes('exp:' + l.id)) {
       vistas.push('exp:' + l.id);
       sinGuardar = true;
@@ -1056,6 +1062,12 @@ const App = (() => {
   function cancelarAvance() { if (avance) { clearInterval(avance); avance = null; } const a = $('#m-auto'); if (a) a.remove(); }
 
   function completarNivel() {
+    const q = typeof QUIZ !== 'undefined' && QUIZ[nivel.id];
+    if (q && !enRuta() && !ses().datos.fichas.includes('quiz:' + nivel.id)) {
+      const l = nivel;
+      preguntarQuiz(l, q, () => { if (nivel === l) completarNivel(); });
+      return;
+    }
     const l = nivel, d = escribir(l.id), manual = !!(l.meta && l.meta.manual), primeraVez = !d.completado;
     const antes = primeraVez ? 0 : d.estrellas || 0;
     const ahora = manual ? 3 : !intento.fallos ? 3 : !intento.pistas ? 2 : 1;
@@ -1087,11 +1099,11 @@ const App = (() => {
     if ($('#m-extra')) $('#m-extra').onclick = () => ir(sig.extras);
     if (!sig) return;
     $('#m-sig').onclick = () => ir(sig.nivel);
-    // Si hay un "¿Por qué pasó?", primero hay que leerlo; si no, el siguiente nivel empieza solo en unos segundos.
+    // El siguiente nivel empieza solo en unos segundos; si hay un "¿Por qué pasó?", la cuenta empieza después de leerlo.
     const empezarCuenta = () => {
       let s = CONFIG.avanceAutomatico || 0;
       const aviso = $('#m-auto');
-      if (!s || !aviso || l.porque) { if (aviso) aviso.remove(); return; }
+      if (!s || !aviso) { if (aviso) aviso.remove(); return; }
       const pintar = () => { aviso.innerHTML = `Pasando solo al siguiente en ${s} s… <button class="btn-texto" id="m-quedarme">Quedarme aquí</button>`; $('#m-quedarme').onclick = cancelarAvance; };
       pintar();
       avance = setInterval(() => {
@@ -1150,6 +1162,7 @@ const App = (() => {
       rachaMal++;
       fallo(`Eso es: <b>${nombre}</b>. Intenta de nuevo.${avisoRacha()}`);
       pausar();
+      if (rachaMal >= 3) mostrarObjetivo(p);
       return;
     }
     rachaMal = 0;
@@ -1163,6 +1176,19 @@ const App = (() => {
       return;
     }
     acierto(`¡Correcto! Eso es: <b>${nombre}</b>.`);
+  }
+
+  // Tras 3 clics equivocados seguidos se muestra dónde está; el clic lo tiene que hacer el estudiante.
+  function mostrarObjetivo(p) {
+    const l = nivel, obj = p.objetivo;
+    rachaMal = 0;
+    const fin = () => { if (nivel === l && l.pasos[paso] === p) mensaje('✋ <b>Ahora hazlo tú:</b> haz clic donde te mostré.', 'info'); };
+    setTimeout(() => {
+      if (nivel !== l || l.pasos[paso] !== p) return;
+      mensaje('👀 Mira dónde está…', 'info');
+      if ((obj.partes || []).length) Editor.demostrarPartes(obj.partes, fin);
+      else Editor.demostrar((obj.terminales || []).slice(0, Math.max(3, cantidadDe(p))), fin);
+    }, 900);
   }
 
   function responder(i, boton) {
@@ -1255,12 +1281,73 @@ const App = (() => {
     const n = disponibles(), lista = pistasDe(nivel).slice(0, n);
     if (!n) return;
     intento.pistas = true;
+    const ultima = lista[n - 1];
+    // Con la última pista se puede ver una demostración animada; si recién se desbloqueó, se ve sí o sí.
+    const demo = n === nivel.pistas.length && !!(ultima.resaltar || []).length && nivel.tipo !== 'pasos' && !nivel.guia;
+    const botones = !demo ? '<button class="btn" data-cerrar data-primario>Entendido</button>'
+      : `${nueva ? '' : '<button class="btn btn-sec" data-cerrar>Cerrar</button>'}<button class="btn" id="m-demo" data-primario>👀 Muéstrame dónde va</button>`;
     const caja = abrirModal(`<div class="pista-caja"><h2>💡 Pistas</h2>
       ${lista.map((p, i) => `<div class="ficha-sec${i === n - 1 ? ' nueva' : ''}"><div class="ic">${i + 1}</div><p>${p.texto}</p>${botonHablar(`.pista-caja .ficha-sec:nth-of-type(${i + 1}) p`)}</div>`).join('')}
-      <div class="modal-botones"><button class="btn" data-cerrar data-primario>Entendido</button></div></div>`);
-    const ultima = lista[n - 1];
-    if (ultima && ultima.resaltar) Editor.resaltar(ultima.resaltar);
+      <div class="modal-botones">${botones}</div></div>`, null, {fija: demo && nueva});
+    if (ultima.resaltar) Editor.resaltar(ultima.resaltar);
+    if (demo) caja.querySelector('#m-demo').onclick = () => { cerrarModal(); demostracion(ultima); };
     if (nueva) esperarLectura(caja.querySelector('[data-primario]'), ultima.texto);
+  }
+
+  // Ayuda animada tras muchos errores: se ve dónde va cada cosa, en orden, y después la mesa vuelve
+  // a empezar para que el estudiante lo arme por su cuenta (con los puntos de la pista parpadeando).
+  function demostracion(pista) {
+    const l = nivel;
+    detenerPrograma();
+    Editor.detener();
+    botonSim(false);
+    mensaje(`👀 <b>Mira dónde va cada cosa, en orden:</b> ${pista.texto}`, 'info');
+    Editor.demostrar(pista.resaltar, () => {
+      if (nivel !== l) return;
+      Editor.reiniciar();
+      Editor.resaltar(pista.resaltar);
+      mensaje('✋ <b>Ahora hazlo tú.</b> La mesa volvió a empezar: arma el circuito siguiendo los puntos que parpadean.', 'info');
+    });
+  }
+
+  // ---------- pregunta rápida al terminar un nivel ----------
+  // La primera vez que se completa un nivel hay que responder bien una pregunta corta para seguir.
+  // Las opciones se mezclan; equivocarse no quita estrellas, solo pide volver a leer.
+  function preguntarQuiz(l, q, alAcertar) {
+    const orden = q.o.map((_, i) => i).sort(() => Math.random() - 0.5);
+    const caja = abrirModal(`<div class="quiz-caja"><span class="chip" style="background:${mundoDe(l).color}">${chipDe(l)}</span>
+      <h2>🧠 Pregunta rápida</h2><p class="texto-paso quiz-p">${q.p} ${botonHablar('.quiz-p')}</p>
+      <div class="opciones">${orden.map(i => `<button class="opcion" data-q="${i}">${q.o[i]}</button>`).join('')}</div>
+      <p class="quiz-nota" hidden></p>
+      <div class="modal-botones centro" hidden><button class="btn btn-grande-modal" id="m-quiz-sigue">Continuar →</button></div></div>`, null, {fija: true});
+    const nota = caja.querySelector('.quiz-nota'), botones = [...caja.querySelectorAll('[data-q]')];
+    const activar = si => botones.forEach(b => { if (!b.classList.contains('mal')) b.disabled = !si; });
+    botones.forEach(b => {
+      b.onclick = () => {
+        if (+b.dataset.q !== q.c) {
+          b.classList.add('mal');
+          nota.innerHTML = '❌ Esa no es. Vuelve a leer la pregunta con calma.';
+          nota.className = 'quiz-nota mal';
+          nota.hidden = false;
+          activar(false);
+          b.disabled = true;
+          setTimeout(() => activar(true), 1500);
+          return;
+        }
+        b.classList.add('bien');
+        botones.forEach(x => { x.disabled = true; });
+        nota.innerHTML = `✅ ¡Correcto!${q.e ? ' ' + q.e : ''}`;
+        nota.className = 'quiz-nota bien';
+        nota.hidden = false;
+        const vistas = ses().datos.fichas;
+        if (!vistas.includes('quiz:' + l.id)) { vistas.push('quiz:' + l.id); sinGuardar = true; }
+        const pie = caja.querySelector('.modal-botones'), seguir = pie.querySelector('#m-quiz-sigue');
+        pie.hidden = false;
+        seguir.setAttribute('data-primario', '');   // recién ahora Enter puede continuar
+        seguir.onclick = () => { cerrarModal(); alAcertar(); };
+        if (q.e) esperarLectura(seguir, q.e);
+      };
+    });
   }
 
   // ---------- fichas y explicaciones ----------

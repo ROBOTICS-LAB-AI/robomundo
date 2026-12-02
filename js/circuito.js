@@ -12,7 +12,7 @@ const Editor = (() => {
   // "Ver conexiones": color de los agujeros según el pin del Arduino al que están conectados
   const COLOR_RED = {'5V': '#EF4444', '3V3': '#F97316', GND: '#2563EB', digital: '#9333EA', analogico: '#0D9488'};
   const SALIDA = 1, ENTRADA_PULLUP = 2;
-  let svg, mundo, capaFija, capaRedes, capaHover, capaMarcas, capaPiezas, capaCables, capaUI, anillo, previa, tooltip;
+  let svg, mundo, capaFija, capaRedes, capaHover, capaMarcas, capaPiezas, capaCables, capaUI, capaAnim, anillo, previa, tooltip;
   let opciones = {};
   // modo 'circuito': se arma y se simula. modo 'pasos': solo se hace clic en partes/pines (opciones.alClic).
   // nombres: false oculta los nombres al pasar el mouse (para no regalar la respuesta).
@@ -445,7 +445,7 @@ const Editor = (() => {
     if (arr.modo === 'pieza') {
       const encima = document.elementFromPoint(e.clientX, e.clientY);
       if (arr.nueva && !(encima && svg.contains(encima))) { piezas = piezas.filter(p => p !== arr.p); sel = null; }
-      if (arr.nueva || arr.movio) cambio(); else dibujar();
+      if (arr.nueva || arr.movio) { cambio(); chispasDe(arr.p); } else dibujar();
     }
     if (arr.modo === 'boton') presionar(arr.id, false);
     svg.style.cursor = '';
@@ -482,8 +482,11 @@ const Editor = (() => {
     const color = redes.includes('GND') ? '#212121' : (redes.includes('5V') || redes.includes('3V3')) ? '#E53935' : colorActual;
     const puntos = cableNuevo.puntos.concat(codo([buscar(cableNuevo.desde), ...cableNuevo.puntos], buscar(hasta)));
     cables.push({id: 'c' + (++cont), desde: cableNuevo.desde, hasta, puntos, color});
+    const desde = cableNuevo.desde;
     cableNuevo = null;
     cambio();
+    chispa(desde);
+    chispa(hasta);
   }
 
   // ---------- simulación con programa ----------
@@ -797,7 +800,8 @@ const Editor = (() => {
       el('stop', {offset: '100%', 'stop-color': COLORES_LED[color].brillo, 'stop-opacity': 0}, grad);
     }
     mundo = el('g', {}, svg);
-    [capaFija, capaRedes, capaHover, capaMarcas, capaPiezas, capaCables, capaUI] = [0, 1, 2, 3, 4, 5, 6].map(() => el('g', {}, mundo));
+    // capaAnim: animaciones que no se borran al redibujar (conexiones y demostraciones)
+    [capaFija, capaRedes, capaHover, capaMarcas, capaPiezas, capaCables, capaUI, capaAnim] = [0, 1, 2, 3, 4, 5, 6, 7].map(() => el('g', {}, mundo));
     anillo = el('circle', {r: 6, class: 'anillo', visibility: 'hidden'}, mundo);
     previa = el('polyline', {class: 'previa', visibility: 'hidden'}, mundo);
     svg.addEventListener('pointerdown', alPresionar);
@@ -809,6 +813,8 @@ const Editor = (() => {
   }
 
   function cargar(esc, config) {
+    detenerDemo();
+    capaAnim.innerHTML = '';
     escena = esc;
     if (config) cfg = Object.assign({modo: 'circuito', nombres: true, verRedes: false}, config);
     piezas = esc.piezas.map(p => Object.assign({rot: 0}, p));
@@ -898,6 +904,67 @@ const Editor = (() => {
   }
 
   function resaltar(ids) { resaltados = ids || []; dibujar(); }
+
+  // ---------- animaciones ----------
+  // Un anillo verde que se expande donde se acaba de conectar un cable o insertar una pata.
+  function chispa(id) {
+    const t = buscar(id);
+    if (!t || !capaAnim) return;
+    const c = el('circle', {cx: t.x, cy: t.y, r: 5, class: 'chispa-con'}, capaAnim);
+    setTimeout(() => c.remove(), 650);
+  }
+  function chispasDe(p) {
+    if (!piezas.includes(p)) return;
+    const ins = analizar().inserciones;
+    for (const k in ins) if (k.startsWith(p.id + '.')) chispa(ins[k]);
+  }
+
+  // Ayuda animada: un dedo recorre en orden los puntos donde va cada cosa (numerados).
+  // Mientras dura no se puede tocar la mesa; al terminar se llama a alTerminar.
+  let demo = null;
+  function detenerDemo() {
+    if (!demo) return;
+    demo.timers.forEach(clearTimeout);
+    demo.g.remove();
+    demo.marcadas.forEach(e => e.classList.remove('demo-parte'));
+    svg.style.pointerEvents = '';
+    demo = null;
+  }
+  function animarDemo(pts, marcadas, alTerminar) {
+    detenerDemo();
+    if (!pts.length) { if (alTerminar) alTerminar(); return; }
+    const g = el('g', {}, capaAnim), timers = [], paso = 850;
+    demo = {g, timers, marcadas};
+    svg.style.pointerEvents = 'none';
+    const dedo = texto(g, 0, 0, '👆', {class: 'demo-dedo', 'text-anchor': 'middle'});
+    dedo.style.transform = `translate(${pts[0].x}px, ${pts[0].y + 26}px)`;
+    pts.forEach((p, i) => timers.push(setTimeout(() => {
+      el('circle', {cx: p.x, cy: p.y, r: 9, class: 'demo-anillo'}, g);
+      if (pts.length > 1) texto(g, p.x + 11, p.y - 9, String(i + 1), {class: 'demo-num'});
+      dedo.style.transform = `translate(${p.x}px, ${p.y + 26}px)`;
+    }, 300 + i * paso)));
+    timers.push(setTimeout(() => { g.classList.add('demo-sale'); }, 300 + pts.length * paso + 1300));
+    timers.push(setTimeout(() => { detenerDemo(); if (alTerminar) alTerminar(); }, 300 + pts.length * paso + 1800));
+  }
+  // ids: terminales (pines, agujeros o patas) en el orden en que se muestran
+  function demostrar(ids, alTerminar) { animarDemo((ids || []).map(buscar).filter(Boolean), [], alTerminar); }
+  // partes de la placa (conector USB, RESET…) en los niveles de pasos
+  function demostrarPartes(ids, alTerminar) {
+    const marcadas = [], pts = [];
+    const base = mundo.getCTM().inverse();
+    for (const id of ids || []) {
+      const e = svg.querySelector(`[data-id="${id}"]`);
+      if (!e) continue;
+      e.classList.add('demo-parte');
+      marcadas.push(e);
+      const b = e.getBBox(), q = svg.createSVGPoint();
+      q.x = b.x + b.width / 2;
+      q.y = b.y + b.height / 2;
+      const c = q.matrixTransform(base.multiply(e.getCTM()));
+      pts.push({x: c.x, y: c.y});
+    }
+    animarDemo(pts, marcadas, alTerminar);
+  }
   function reiniciar() { cargar(escena); }
   function verRedes(v) { cfg.verRedes = v; dibujar(); }
   function margen(px) { margenDerecho = px; }
@@ -915,5 +982,6 @@ const Editor = (() => {
   return {
     iniciar, cargar, redibujarTodo, soltarDesdePaleta, girar, borrar, color, alternarSimulacion, iniciarPrograma, detener,
     analizar, resaltar, reiniciar, verRedes, margen, zoom, ajustar, COLORES, prueba, callar: () => sonido.callar(),
+    demostrar, demostrarPartes, detenerDemo,
   };
 })();
