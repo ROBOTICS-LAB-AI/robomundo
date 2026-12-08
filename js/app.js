@@ -1444,7 +1444,7 @@ const App = (() => {
       btn.textContent = Progreso.esLocal() ? 'Entrar' : 'Conectando…';
       $('#ingreso-error').textContent = '';
       try {
-        const r = await Progreso.ingresar($('#in-codigo').value);
+        const r = await Progreso.ingresar($('#in-codigo').value, (n, total) => { btn.textContent = `Conectando… (intento ${n} de ${total})`; });
         if (r.ok) irMenu(); else $('#ingreso-error').textContent = r.error;
       } catch (err) {
         $('#ingreso-error').textContent = 'No hay conexión con el servidor. Revisa el internet e inténtalo de nuevo.';

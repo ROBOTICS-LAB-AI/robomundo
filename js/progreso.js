@@ -13,20 +13,27 @@ const Progreso = (() => {
   const recordar = () => sessionStorage.setItem(CLAVE_SESION, JSON.stringify(sesion));
 
   // Sin encabezado Content-Type el navegador envía text/plain: Apps Script lo acepta sin preflight CORS.
-  // Apps Script a veces tarda en "despertar" o falla si muchos se conectan a la vez: se reintenta 2 veces.
-  async function api(cuerpo, intentos = 3) {
+  // Apps Script a veces deja una solicitud colgada sin responder nunca (probado 2026-12-08: ~1 de cada 3),
+  // así que cada intento tiene un tiempo límite y, si se agota, se cancela y se pide de nuevo.
+  // Repetir es seguro: "ingresar" solo anota la hora y "guardar" escribe los mismos datos.
+  async function api(cuerpo, {intentos = 4, alReintentar} = {}) {
     for (let i = 1; ; i++) {
+      const control = new AbortController();
+      const reloj = setTimeout(() => control.abort(), CONFIG.limiteServidor * 1000);
       try {
-        const r = await fetch(CONFIG.API_URL, {method: 'POST', body: JSON.stringify(cuerpo)});
+        const r = await fetch(CONFIG.API_URL, {method: 'POST', body: JSON.stringify(cuerpo), signal: control.signal});
         return await r.json();
       } catch (e) {
         if (i >= intentos) throw e;
-        await new Promise(listo => setTimeout(listo, 1500 * i));
+        if (alReintentar) alReintentar(i + 1, intentos);
+        await new Promise(listo => setTimeout(listo, 1000 * i));
+      } finally {
+        clearTimeout(reloj);
       }
     }
   }
 
-  async function ingresar(codigo) {
+  async function ingresar(codigo, alReintentar) {
     codigo = String(codigo || '').toUpperCase().replace(/\s+/g, '');
     if (!codigo) return {ok: false, error: 'Escribe tu código.'};
     if (esLocal()) {
@@ -41,7 +48,7 @@ const Progreso = (() => {
         return {ok: false, error: 'El código debe tener la forma 8A-K7M2.'};
       }
     } else {
-      const r = await api({accion: 'ingresar', codigo});
+      const r = await api({accion: 'ingresar', codigo}, {alReintentar});
       if (!r.ok) return {ok: false, error: r.error || 'Código no encontrado. Revísalo con tu profesor.'};
       sesion = {codigo, rol: r.rol, nee: !!r.nee, curso: r.curso, lista: r.lista, datos: normalizar(r.datos)};
     }

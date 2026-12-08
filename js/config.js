@@ -3,6 +3,8 @@ const CONFIG = {
   // URL de la App web de Google Apps Script (ver docs/juego-robotica.md → "Pasos para activar el servidor").
   // Vacía = modo de prueba local: el progreso se guarda solo en el navegador de esta computadora.
   API_URL: 'https://script.google.com/macros/s/AKfycbzRkIkzgJtCJpwjhlQCw9bHZIUdtWC69de3f-rDvcPOb4GSWauB_o8bBiAu3Ci6SnIbiQ/exec',
+  // Segundos máximos de espera por cada intento de conexión con el servidor (si se agota, se reintenta).
+  limiteServidor: 12,
   // Código que desbloquea todo en el modo local (con servidor, el código docente está en la hoja "Docente").
   codigoDocenteLocal: 'DOCENTE',
   // Código de prueba en modo local para ver la ruta guiada como la vería un estudiante con ruta activada.
